@@ -4,7 +4,6 @@ import 'package:albra3m4/feature/teachers_management/presentation/pages/manager_
 import 'package:albra3m4/feature/teachers_management/presentation/pages/teacher_dashboard_screen.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../feature/attendance/presentation/pages/students_attendance.dart';
 import '../../feature/auth/domain/entities/user.dart';
 import '../../feature/auth/presentation/screens/complete_google_profile_screen.dart';
 import '../../feature/auth/presentation/screens/login_screen.dart';
