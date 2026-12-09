@@ -1,335 +1,297 @@
-import 'dart:ui';
-
-import 'package:albra3m4/core/utils/widgets/app_background.dart';
-import 'package:albra3m4/core/utils/widgets/custom_snack_bar.dart';
-import 'package:albra3m4/feature/attendance/presentation/cubit/attendance_cubit.dart';
-import 'package:albra3m4/feature/attendance/presentation/widgets/build_state_card.dart';
+import 'package:albra3m4/feature/attendance/domain/student_attendance_store.dart';
+import 'package:albra3m4/feature/auth/domain/entities/user.dart';
+import 'package:albra3m4/feature/student_management/domain/entities/student_entity.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
-
-import '../../../../core/constants/app_font.dart';
 
 class StudentsAttendance extends StatefulWidget {
-  const StudentsAttendance({super.key});
+  const StudentsAttendance({
+    super.key,
+    required this.user,
+    required this.currentUser,
+    required this.loadRoster,
+    required this.store,
+    this.initialDate,
+  });
+
+  final UserEntity user;
+  final UserEntity? Function() currentUser;
+  final Future<List<StudentEntity>> Function() loadRoster;
+  final StudentAttendanceStore store;
+  final DateTime? initialDate;
 
   @override
   State<StudentsAttendance> createState() => _StudentsAttendanceState();
 }
 
 class _StudentsAttendanceState extends State<StudentsAttendance> {
-  bool isLoading = false;
-  String? _errorMessage;
-  DateTime _selectedDate = DateTime.now();
+  late DateTime _date = DateUtils.dateOnly(
+    widget.initialDate ?? DateTime.now(),
+  );
+  var _busy = true;
+  var _students = <StudentEntity>[];
+  var _records = <String, StudentAttendanceRecord>{};
+  final _changed = <String>{};
+  String? _error;
+
+  String get _school => widget.user.schoolId!.trim();
+
+  bool get _mayTakeAttendance {
+    final session = widget.currentUser();
+    return session != null &&
+        session.isActive &&
+        session.role == UserRole.manager &&
+        session.uid == widget.user.uid &&
+        session.schoolId?.trim() == widget.user.schoolId?.trim() &&
+        (session.schoolId?.trim().isNotEmpty ?? false);
+  }
 
   @override
   void initState() {
     super.initState();
+    _load();
   }
 
-  // دالة لتغيير التاريخ المحدد
-  void _selectDate() async {
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2030),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: Theme.of(context).primaryColor,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null && picked != _selectedDate) {
+  Future<void> _load() async {
+    if (!_mayTakeAttendance) {
+      setState(() => _busy = false);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _students = [];
+      _records = {};
+      _changed.clear();
+    });
+    try {
+      final roster = await widget.loadRoster();
+      if (!mounted || !_mayTakeAttendance) return;
+      final records = await widget.store.load(
+        schoolId: _school,
+        userId: widget.user.uid,
+        date: _date,
+      );
+      if (!mounted || !_mayTakeAttendance) return;
       setState(() {
-        _selectedDate = picked;
+        _students = roster;
+        _records = Map.of(records);
       });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'تعذّر تحميل سجل الحضور على هذا الجهاز.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  // تنسيق التاريخ بدون الحاجة إلى intl
-  String _formatDate(DateTime date) {
-    final day = date.day.toString().padLeft(2, '0');
-    final month = date.month.toString().padLeft(2, '0');
-    final year = date.year.toString();
-
-    return '$year-$month-$day';
-  }
-
-  // حفظ بيانات الحضور مؤقتًا
-  void _saveAttendance() {
-    CustomSnackBar.showSuccess(context, 'تم حفظ بيانات الحضور بنجاح');
-  }
-
-  // دالة لعرض مربع حوار سبب الغياب
-  void _showAbsenceReasonDialog(dynamic absenceReasons, dynamic student) {
-    final String studentId = student['id'];
-
-    final TextEditingController reasonController = TextEditingController(
-      text: absenceReasons[studentId] ?? '',
-    );
-
-    showDialog(
+  Future<void> _pickDate() async {
+    if (!_mayTakeAttendance || _busy) return;
+    if (_changed.isNotEmpty) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('تغييرات غير محفوظة'),
+          content: const Text('هل تريد تغيير التاريخ دون حفظ التعديلات؟'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('البقاء'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('تغيير التاريخ'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
+    final selected = await showDatePicker(
       context: context,
-      builder: (context) => AlertDialog(
+      initialDate: _date,
+      firstDate: DateTime(2020),
+      lastDate: DateUtils.dateOnly(DateTime.now()),
+    );
+    if (selected == null || selected == _date || !mounted) return;
+    setState(() => _date = selected);
+    await _load();
+  }
+
+  void _mark(StudentEntity student, StudentAttendanceStatus status) {
+    if (_busy || !_mayTakeAttendance) return;
+    setState(() {
+      final previous = _records[student.id];
+      _records[student.id] = StudentAttendanceRecord(
+        status,
+        reason: status == StudentAttendanceStatus.absent
+            ? (previous?.reason ?? '')
+            : '',
+      );
+      _changed.add(student.id);
+    });
+  }
+
+  Future<void> _editReason(StudentEntity student) async {
+    if (_busy || !_mayTakeAttendance) return;
+    var reason = _records[student.id]?.reason ?? '';
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
         title: const Text('سبب الغياب'),
-        content: TextField(
-          controller: reasonController,
-          decoration: const InputDecoration(
-            hintText: 'أدخل سبب الغياب',
-            border: OutlineInputBorder(),
-          ),
-          maxLines: 3,
+        content: TextFormField(
+          initialValue: reason,
+          maxLength: 200,
+          maxLines: 2,
+          onChanged: (value) => reason = value,
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('إلغاء'),
           ),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                absenceReasons[studentId] = reasonController.text.trim();
-              });
-
-              Navigator.pop(context);
-            },
-            child: const Text('حفظ'),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, reason.trim()),
+            child: const Text('تأكيد'),
           ),
         ],
       ),
     );
+    if (saved == null || !mounted || !_mayTakeAttendance) return;
+    setState(() {
+      _records[student.id] = StudentAttendanceRecord(
+        StudentAttendanceStatus.absent,
+        reason: saved,
+      );
+      _changed.add(student.id);
+    });
+  }
+
+  Future<void> _save() async {
+    if (_busy || !_mayTakeAttendance || _changed.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await widget.store.save(
+        schoolId: _school,
+        userId: widget.user.uid,
+        date: _date,
+        records: {for (final id in _changed) id: _records[id]!},
+      );
+      if (!mounted || !_mayTakeAttendance) return;
+      setState(_changed.clear);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('تم حفظ الحضور على هذا الجهاز.')),
+        );
+    } catch (_) {
+      if (mounted && _mayTakeAttendance) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('لم يُحفظ الحضور. حاول مرة أخرى.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_mayTakeAttendance) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('حضور الطلاب')),
+        body: const Center(
+          child: Text('يلزم حساب مديرة نشط مرتبط بروضة لعرض التحضير.'),
+        ),
+      );
+    }
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        foregroundColor: const Color(0xFF2D2D3A),
-        flexibleSpace: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-            child: Container(color: Colors.transparent),
+      appBar: AppBar(title: const Text('حضور الطلاب')),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: FilledButton(
+            onPressed: _busy || _changed.isEmpty ? null : _save,
+            child: const Text('حفظ التحضير'),
           ),
         ),
-        title: const Text(
-          'تحضير الطلاب',
-          style: TextStyle(fontFamily: AppFont.primary),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.calendar_today),
-            onPressed: _selectDate,
-            tooltip: 'اختر تاريخ',
-          ),
-          IconButton(
-            icon: const Icon(Icons.save),
-            onPressed: _saveAttendance,
-            tooltip: 'حفظ التحضير',
-          ),
-        ],
       ),
-      body: isLoading
-          ? AppBackground(
-              child: SafeArea(
-                child: const Center(child: CircularProgressIndicator()),
-              ),
-            )
-          : _errorMessage != null
-          ? AppBackground(
-              child: SafeArea(
-                child: Center(
-                  child: Text(
-                    _errorMessage!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                ),
-              ),
-            )
-          : AppBackground(
-              child: SafeArea(
-                child: Column(
-                  children: [
-                    // عرض التاريخ
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      // color: Colors.grey.shade100,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'تاريخ التحضير:',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            _formatDate(_selectedDate),
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // الإحصائيات
-                    BlocBuilder<AttendanceCubit, AttendanceState>(
-                      builder: (context, state) {
-                        return Container(
-                          padding: const EdgeInsets.all(16),
-                          // color: Colors.grey.shade200,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceAround,
-                            children: [
-                              BuildStateCard(
-                                title: 'إجمالي الطلاب',
-                                value: state.students.length.toString(),
-                                color: Colors.blue,
-                              ),
-                              BuildStateCard(
-                                title: 'الحضور',
-                                value: state.attendanceStatus.values
-                                    .where((e) => e)
-                                    .length
-                                    .toString(),
-                                color: Colors.green,
-                              ),
-                              BuildStateCard(
-                                title: 'الغياب',
-                                value: state.attendanceStatus.values
-                                    .where((e) => !e)
-                                    .length
-                                    .toString(),
-                                color: Colors.red,
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-
-                    // قائمة الطلاب
-                    BlocBuilder<AttendanceCubit, AttendanceState>(
-                      builder: (context, state) {
-                        return Expanded(
-                          child: state.students.isEmpty
-                              ? const Center(
-                                  child: Text('لا يوجد طلاب في هذه الحلقة'),
-                                )
-                              : ListView.builder(
-                                  itemCount: state.students.length,
-                                  itemBuilder: (context, index) {
-                                    final student = state.students[index];
-
-                                    final String studentId = student['id'];
-
-                                    final bool isPresent =
-                                        state.attendanceStatus[studentId] ??
-                                        true;
-
-                                    return Card(
-                                      margin: const EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 8,
-                                      ),
-                                      elevation: 2,
-                                      child: ListTile(
-                                        leading: CircleAvatar(
-                                          backgroundColor: isPresent
-                                              ? Colors.green
-                                              : Colors.red,
-                                          child: Icon(
-                                            isPresent
-                                                ? Icons.check
-                                                : Icons.close,
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                        title: Text(
-                                          '${student['firstName'] ?? ''} '
-                                          '${student['middleName'] ?? ''} '
-                                          '${student['lastName'] ?? ''}',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontFamily: AppFont.primary,
-                                          ),
-                                        ),
-
-                                        // عرض سبب الغياب
-                                        subtitle:
-                                            !isPresent &&
-                                                state
-                                                        .absenceReasons[studentId]
-                                                        ?.isNotEmpty ==
-                                                    true
-                                            ? Text(
-                                                'سبب الغياب: '
-                                                '${state.absenceReasons[studentId]}',
-                                                style: TextStyle(
-                                                  color: Colors.red.shade700,
-                                                ),
-                                              )
-                                            : null,
-
-                                        trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            // زر سبب الغياب
-                                            if (!isPresent)
-                                              IconButton(
-                                                icon: const Icon(
-                                                  Icons.edit_note,
-                                                  color: Colors.orange,
-                                                ),
-                                                onPressed: () =>
-                                                    _showAbsenceReasonDialog(
-                                                      state.absenceReasons,
-                                                      student,
-                                                    ),
-                                                tooltip: 'سبب الغياب',
-                                              ),
-
-                                            // مفتاح تبديل الحضور
-                                            Switch(
-                                              value: isPresent,
-                                              activeColor: Colors.green,
-                                              inactiveTrackColor:
-                                                  Colors.red.shade200,
-                                              inactiveThumbColor: Colors.red,
-                                              onChanged: (value) {
-                                                context
-                                                    .read<AttendanceCubit>()
-                                                    .updateAttendance(
-                                                      studentId,
-                                                    );
-
-                                                // إذا أصبح حاضرًا
-                                                // نحذف سبب الغياب
-                                                if (value) {
-                                                  context
-                                                      .read<AttendanceCubit>()
-                                                      .removeAbsence(studentId);
-                                                }
-                                              },
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'يُحفظ التحضير محليًا في هذا الجهاز لهذا الحساب. لا تتم مزامنته مع أجهزة أخرى.',
+                textAlign: TextAlign.center,
               ),
             ),
+            TextButton.icon(
+              onPressed: _busy ? null : _pickDate,
+              icon: const Icon(Icons.calendar_today_outlined),
+              label: Text(studentAttendanceDateKey(_date)),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_error != null)
+              TextButton(onPressed: _load, child: Text('$_error أعد المحاولة'))
+            else if (_students.isEmpty && !_busy)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text(
+                  'لا يوجد طلاب محفوظون على هذا الجهاز. افتحي إدارة الطلاب أولًا لتحميل القائمة.',
+                ),
+              )
+            else
+              Expanded(
+                child: ListView.builder(
+                  itemCount: _students.length,
+                  itemBuilder: (context, index) {
+                    final student = _students[index];
+                    return ListTile(
+                      title: Text(student.fullName),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(student.classroom.shortLabel),
+                          if (_records[student.id]?.status ==
+                              StudentAttendanceStatus.absent)
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _editReason(student),
+                              child: Text(
+                                _records[student.id]!.reason.isEmpty
+                                    ? 'إضافة سبب الغياب'
+                                    : _records[student.id]!.reason,
+                              ),
+                            ),
+                        ],
+                      ),
+                      trailing: DropdownButton<StudentAttendanceStatus>(
+                        key: ValueKey('mark-${student.id}'),
+                        value: _records[student.id]?.status,
+                        hint: const Text('لم يُحضّر'),
+                        items: [
+                          for (final status in StudentAttendanceStatus.values)
+                            DropdownMenuItem(
+                              value: status,
+                              child: Text(status.label),
+                            ),
+                        ],
+                        onChanged: _busy
+                            ? null
+                            : (status) {
+                                if (status != null) _mark(student, status);
+                              },
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

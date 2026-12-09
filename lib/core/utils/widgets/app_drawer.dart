@@ -152,9 +152,8 @@ class AppDrawer extends StatelessWidget {
           ),
           _DrawerItem(
             key: 'viewStudentsAttendance',
-            icon: Icons.info_outline_rounded,
+            icon: Icons.fact_check_outlined,
             label: 'حضور الطلاب',
-            comingSoon: true,
           ),
           _DrawerItem(
             key: 'aboutApp',

@@ -1,3 +1,7 @@
+import 'package:albra3m4/core/database/database_helper.dart';
+import 'package:albra3m4/feature/attendance/data/source/student_attendance_sqlite.dart';
+import 'package:albra3m4/feature/attendance/presentation/pages/students_attendance.dart';
+import 'package:albra3m4/feature/student_management/data/source/student_local_source.dart';
 import 'package:albra3m4/core/constants/app_colors.dart';
 import 'package:albra3m4/core/utils/widgets/app_background.dart';
 import 'package:albra3m4/core/utils/widgets/app_drawer.dart';
@@ -85,6 +89,24 @@ class _ManagerDashboardScreenState extends State<ManagerDashboardScreen> {
             builder: (_) => BlocProvider(
               create: (_) => sl<StudentCubit>(),
               child: const StudentsListScreen(),
+            ),
+          ),
+        );
+        break;
+      case 'viewStudentsAttendance':
+        final login = context.read<LoginCubit>();
+        final user = login.user;
+        if (user == null) break;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => BlocBuilder<LoginCubit, LoginState>(
+              bloc: login,
+              builder: (_, _) => StudentsAttendance(
+                user: user,
+                currentUser: () => login.user,
+                loadRoster: sl<StudentLocalSource>().getStudents,
+                store: SqliteStudentAttendanceStore(sl<DatabaseHelper>()),
+              ),
             ),
           ),
         );

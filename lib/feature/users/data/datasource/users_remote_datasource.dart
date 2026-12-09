@@ -4,7 +4,7 @@ import 'package:albra3m4/core/errors/exceptions.dart';
 import 'package:albra3m4/feature/auth/Data/models/user_model.dart';
 import 'package:albra3m4/feature/auth/domain/entities/user.dart';
 import 'package:albra3m4/feature/auth/domain/entities/app_permission.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuth;
 import 'package:cloud_firestore/cloud_firestore.dart' hide FirebaseException;
 
 abstract class UsersRemoteDataSource {

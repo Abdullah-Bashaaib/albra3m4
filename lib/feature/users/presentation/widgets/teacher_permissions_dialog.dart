@@ -11,8 +11,9 @@ class TeacherPermissionsDialog extends StatefulWidget {
   const TeacherPermissionsDialog({super.key, required this.teacher});
 
   static Future<UserEntity?> show(
-    BuildContext context, {required UserEntity teacher},
-  ) {
+    BuildContext context, {
+    required UserEntity teacher,
+  }) {
     return showDialog<UserEntity>(
       context: context,
       barrierDismissible: false,

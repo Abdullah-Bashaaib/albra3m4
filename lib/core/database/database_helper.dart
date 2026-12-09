@@ -9,7 +9,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const String _databaseName = 'app_database.db';
-  static const int _databaseVersion = 7;
+  static const int _databaseVersion = 8;
 
   Database? _database;
 
@@ -81,6 +81,7 @@ class DatabaseHelper {
         createdAt TEXT NOT NULL
       )
     ''');
+    await _createStudentAttendance(db);
     print('================= database Created =====================');
   }
 
@@ -121,8 +122,23 @@ class DatabaseHelper {
     if (oldVersion < 7) {
       await db.execute("ALTER TABLE users ADD COLUMN permissions TEXT NOT NULL DEFAULT '[]'");
     }
+    if (oldVersion < 8) {
+      await _createStudentAttendance(db);
+    }
     log('================== database Upgraded ====================');
   }
+
+  Future<void> _createStudentAttendance(Database db) => db.execute('''
+    CREATE TABLE IF NOT EXISTS student_attendance (
+      school_id TEXT NOT NULL,
+      saved_by TEXT NOT NULL,
+      day TEXT NOT NULL,
+      student_id TEXT NOT NULL,
+      present INTEGER NOT NULL CHECK (present IN (0, 1)),
+      reason TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (school_id, saved_by, day, student_id)
+    )
+  ''');
 
   Future<void> close() async {
     final db = _database;
